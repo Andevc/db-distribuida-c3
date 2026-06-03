@@ -1,0 +1,665 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>QuickShip Nacional</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Exo+2:wght@300;400;600;700;800&family=Source+Code+Pro:wght@400;600&family=Nunito+Sans:wght@300;400;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+
+<!-- ── HEADER ─────────────────────────────────────────── -->
+<header>
+    <div class="header-brand">
+        <div class="brand-icon">
+            <svg viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <path d="M4 10L14 4L24 10V18L14 24L4 18V10Z" stroke="currentColor" stroke-width="1.5" fill="none"/>
+                <path d="M14 4V24M4 10L24 10" stroke="currentColor" stroke-width="1.5" opacity="0.5"/>
+            </svg>
+        </div>
+        <div>
+            <h1>QuickShip <span class="brand-accent">Nacional</span></h1>
+            <p class="header-subtitle">Sistema de Rastreo Distribuido</p>
+        </div>
+    </div>
+
+    <div class="header-meta">
+        <div class="conn-badges">
+            <span class="conn-badge" data-state="{{ 'ok' if 'OK' in estado_sqlserver|upper or 'CONECTADO' in estado_sqlserver|upper else 'err' }}">
+                <span class="conn-dot"></span>SQL Server
+            </span>
+            <span class="conn-badge" data-state="{{ 'ok' if 'OK' in estado_postgres|upper or 'CONECTADO' in estado_postgres|upper else 'err' }}">
+                <span class="conn-dot"></span>PostgreSQL
+            </span>
+            <span class="conn-badge" data-state="{{ 'ok' if 'OK' in estado_linked_server|upper or 'CONECTADO' in estado_linked_server|upper else 'err' }}">
+                <span class="conn-dot"></span>Linked Server
+            </span>
+            <span class="conn-badge" data-state="{{ 'ok' if 'OK' in estado_m3|upper or 'CONECTADO' in estado_m3|upper else 'err' }}">
+                <span class="conn-dot"></span>SQL Server Réplica (M3)
+            </span>
+        </div>
+        <p class="header-topology">M1 SQL Server (maestro) &nbsp;·&nbsp; M2 PostgreSQL (esclavo heterogéneo) &nbsp;·&nbsp; M3 SQL Server (esclavo réplica)</p>
+    </div>
+</header>
+
+<main>
+
+    <!-- ── FLASH MESSAGES ───────────────────────────────── -->
+    {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}
+        <div class="flash-container">
+            {% for category, msg in messages %}
+                <div class="flash flash--{{ category }}">
+                    <span class="flash-icon">{% if category == 'success' %}✓{% else %}✕{% endif %}</span>
+                    {{ msg }}
+                </div>
+            {% endfor %}
+        </div>
+        {% endif %}
+    {% endwith %}
+
+    <!-- ── TOP PANEL: SIDEBAR + DASHBOARD ───────────────── -->
+    <div class="top-panel">
+
+        <!-- Sidebar de acciones -->
+        <aside class="sidebar">
+
+            <div class="sidebar-section">
+                <h3 class="sidebar-title">Nuevo Pedido</h3>
+                <form action="/pedidos/create" method="post" class="order-form">
+                    <div class="form-field">
+                        <label>Código de seguimiento</label>
+                        <input name="codigo_seguimiento" placeholder="QS-000000" required>
+                    </div>
+                    <div class="form-field">
+                        <label>ID Cliente</label>
+                        <select name="id_cliente" required>
+                            <option value="">— Seleccionar cliente —</option>
+                            {% for c in clientes_disponibles %}
+                                <option value="{{ c.id_cliente }}">
+                                    {{ c.id_cliente }} — {{ c.nombre }}{% if c.ci %} (CI {{ c.ci }}){% endif %}
+                                </option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="form-row">
+                        <div class="form-field">
+                            <label>Origen</label>
+                            <input name="origen" placeholder="Ciudad A" required>
+                        </div>
+                        <div class="form-field">
+                            <label>Destino</label>
+                            <input name="destino" placeholder="Ciudad B" required>
+                        </div>
+                    </div>
+                    <div class="form-field">
+                        <label>Estado</label>
+                        <select name="estado" required>
+                            <option value="">— Seleccionar estado —</option>
+                            <option value="registrado">registrado</option>
+                            <option value="pendiente">pendiente</option>
+                            <option value="en_transito">en_transito</option>
+                            <option value="entregado">entregado</option>
+                            <option value="cancelado">cancelado</option>
+                            <option value="rechazado">rechazado</option>
+                            <option value="retenido">retenido</option>
+                        </select>
+                    </div>
+                    <div class="form-field">
+                        <label>Sede</label>
+                        <select name="sede_depto" required>
+                            <option value="">— Seleccionar —</option>
+                            <option value="LP">LP — La Paz</option>
+                            <option value="CB">CB — Cochabamba</option>
+                            <option value="SC">SC — Santa Cruz</option>
+                        </select>
+                    </div>
+                    <button type="submit" class="btn btn--ghost btn--full">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                        Crear pedido
+                    </button>
+                </form>
+            </div>
+
+            <!-- ── NUEVO EVENTO (M2 PostgreSQL) ──────────── -->
+            <div class="sidebar-section sidebar-section--m2">
+                <h3 class="sidebar-title">
+                    <span class="sidebar-title-badge sidebar-title-badge--m2">M2</span>
+                    Nuevo Evento
+                    <small class="sidebar-title-sub">PostgreSQL</small>
+                </h3>
+                <form action="/eventos/create" method="post" class="order-form">
+                    <div class="form-field">
+                        <label>Código de seguimiento</label>
+                        <select name="codigo_seguimiento" required>
+                            <option value="">— Seleccionar —</option>
+                            {% for codigo in codigos_seguimiento %}
+                                <option value="{{ codigo }}">{{ codigo }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="form-field">
+                        <label>Ubicación</label>
+                        <input name="ubicacion" placeholder="Terminal La Paz" required>
+                    </div>
+                    <div class="form-field">
+                        <label>Descripción</label>
+                        <input name="descripcion" placeholder="Paquete recibido en origen" required>
+                    </div>
+                    <div class="form-field">
+                        <label>Sede</label>
+                        <select name="sede" required>
+                            <option value="">— Seleccionar —</option>
+                            <option value="LP">LP — La Paz</option>
+                            <option value="CB">CB — Cochabamba</option>
+                            <option value="SC">SC — Santa Cruz</option>
+                        </select>
+                    </div>
+                    <button type="submit" class="btn btn--m2 btn--full">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                        Insertar en M2 (PostgreSQL)
+                    </button>
+                    <p class="form-hint">El evento se inserta directo en el esclavo M2. Verifica en el historial distribuido que M1 lo detecta.</p>
+                </form>
+            </div>
+
+        </aside>
+
+        <div class="center-panel">
+
+            <div class="card action-strip">
+                <div>
+                    <h3 class="card-title">Acciones</h3>
+                    <p class="card-subtitle">Operaciones principales del sistema</p>
+                </div>
+                <form action="/replica" method="post" class="action-strip__form">
+                    <button type="submit" class="btn btn--primary action-strip__button">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+                        Guardar Réplica
+                    </button>
+                </form>
+            </div>
+
+            <!-- Se eliminaron las tablas teóricas y las tarjetas de consultas según solicitud del usuario -->
+
+            <!-- ── DEMO EN VIVO — 3 NODOS ────────────────── -->
+            <section class="card table-section demo-section">
+                <div class="table-header">
+                    <div>
+                        <h2 class="card-title">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+                            Demo en vivo — Maestro ↔ Esclavos
+                        </h2>
+                        <p class="card-subtitle">Inserta un pedido o evento y verifica que aparece en el nodo correspondiente</p>
+                    </div>
+                </div>
+
+                <div class="demo-nodes-grid">
+
+                    <!-- M1 — SQL Server maestro -->
+                    <div class="demo-node-card demo-node-card--m1">
+                        <div class="demo-node-card__header">
+                            <span class="demo-node-badge demo-node-badge--m1">M1</span>
+                            <div>
+                                <strong>SQL Server 2022</strong>
+                                <span>Maestro / Coordinador</span>
+                            </div>
+                            <span class="demo-node-count">{{ pedidos|length }} pedidos</span>
+                        </div>
+                        <div class="table-wrap table-wrap--compact">
+                            <table>
+                                <thead>
+                                    <tr>
+                                        <th>Código</th>
+                                        <th>Cliente</th>
+                                        <th>Estado</th>
+                                        <th>Sede</th>
+                                        <th>Fecha</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {% for p in pedidos[:6] %}
+                                    <tr>
+                                        <td><code>{{ p.codigo_seguimiento }}</code></td>
+                                        <td>{{ p.nombre }}</td>
+                                        <td><span class="status-pill status-pill--{{ p.estado | lower | replace(' ', '-') }}">{{ p.estado }}</span></td>
+                                        <td><span class="sede-badge">{{ p.sede_depto }}</span></td>
+                                        <td class="col-date">{{ p.fecha_registro }}</td>
+                                    </tr>
+                                    {% endfor %}
+                                    {% if pedidos|length == 0 %}
+                                    <tr><td colspan="5" class="empty-row">Sin pedidos en M1</td></tr>
+                                    {% endif %}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <!-- M2 — PostgreSQL esclavo heterogéneo -->
+                    <div class="demo-node-card demo-node-card--m2">
+                        <div class="demo-node-card__header">
+                            <span class="demo-node-badge demo-node-badge--m2">M2</span>
+                            <div>
+                                <strong>PostgreSQL 15</strong>
+                                <span>Esclavo heterogéneo · eventos_rastreo</span>
+                            </div>
+                            <span class="demo-node-count">{{ fragmentos_resultado['verticales']['eventos_m2']['total'] }} eventos</span>
+                        </div>
+                        <div class="table-wrap table-wrap--compact">
+                            <table>
+                                <thead>
+                                    <tr>
+                                        <th>Código</th>
+                                        <th>Ubicación</th>
+                                        <th>Descripción</th>
+                                        <th>Sede</th>
+                                        <th>Fecha</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {% for e in fragmentos_resultado['verticales']['eventos_m2']['filas'][:6] %}
+                                    <tr>
+                                        <td><code>{{ e.codigo_seguimiento }}</code></td>
+                                        <td>{{ e.ubicacion }}</td>
+                                        <td>{{ e.descripcion }}</td>
+                                        <td><span class="sede-badge">{{ e.sede }}</span></td>
+                                        <td class="col-date">{{ e.fecha_evento }}</td>
+                                    </tr>
+                                    {% endfor %}
+                                    {% if fragmentos_resultado['verticales']['eventos_m2']['filas']|length == 0 %}
+                                    <tr><td colspan="5" class="empty-row">Sin eventos en M2 — inserta uno desde el formulario</td></tr>
+                                    {% endif %}
+                                </tbody>
+                            </table>
+                        </div>
+                        <p class="demo-node-hint">← Usa el formulario "Nuevo Evento" para insertar aquí directo</p>
+                    </div>
+
+                    <!-- M3 — SQL Server esclavo réplica -->
+                    <div class="demo-node-card demo-node-card--m3">
+                        <div class="demo-node-card__header">
+                            <span class="demo-node-badge demo-node-badge--m3">M3</span>
+                            <div>
+                                <strong>SQL Server 2022</strong>
+                                <span>Esclavo réplica · pedidos en_transito</span>
+                            </div>
+                            <span class="demo-node-count">{{ fragmentos_resultado['hibrida']['total'] }} replicados</span>
+                        </div>
+                        <div class="table-wrap table-wrap--compact">
+                            <table>
+                                <thead>
+                                    <tr>
+                                        <th>Código</th>
+                                        <th>Origen</th>
+                                        <th>Destino</th>
+                                        <th>Estado</th>
+                                        <th>Sede</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {% for r in fragmentos_resultado['hibrida']['filas'][:6] %}
+                                    <tr>
+                                        <td><code>{{ r.codigo_seguimiento }}</code></td>
+                                        <td>{{ r.origen }}</td>
+                                        <td>{{ r.destino }}</td>
+                                        <td><span class="status-pill status-pill--{{ r.estado | lower | replace(' ', '-') }}">{{ r.estado }}</span></td>
+                                        <td><span class="sede-badge">{{ r.sede_depto }}</span></td>
+                                    </tr>
+                                    {% endfor %}
+                                    {% if fragmentos_resultado['hibrida']['filas']|length == 0 %}
+                                    <tr><td colspan="5" class="empty-row">Sin réplica en M3 — presiona "Guardar Réplica"</td></tr>
+                                    {% endif %}
+                                </tbody>
+                            </table>
+                        </div>
+                        <p class="demo-node-hint">← Usa "Guardar Réplica" para enviar pedidos en_transito desde M1</p>
+                    </div>
+
+                </div>
+            </section>
+
+            <!-- ── RESULTADOS DE FRAGMENTACIÓN ───────────── -->
+                        <p class="card-subtitle">Datos reales consultados desde M1, M2 y M3</p>
+                    </div>
+                </div>
+
+                <div class="fragment-result-block">
+                    <h3 class="fragment-result-title">Horizontal - pedidos por sede</h3>
+                    <div class="fragment-result-grid">
+                        {% for sede, data in fragmentos_resultado['horizontales'].items() %}
+                        <article class="fragment-result-card">
+                            <div class="fragment-result-card__head">
+                                <strong>{{ sede }}</strong>
+                                <span>{{ data['total'] }} registros</span>
+                            </div>
+                            <div class="table-wrap table-wrap--compact">
+                                <table>
+                                    <thead>
+                                        <tr>
+                                            <th>Código</th>
+                                            <th>Cliente</th>
+                                            <th>Estado</th>
+                                            <th>Fecha</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {% for fila in data['filas'][:8] %}
+                                        <tr>
+                                            <td><code>{{ fila['codigo_seguimiento'] }}</code></td>
+                                            <td>{{ fila['nombre'] }}</td>
+                                            <td>{{ fila['estado'] }}</td>
+                                            <td class="col-date">{{ fila['fecha_registro'] }}</td>
+                                        </tr>
+                                        {% endfor %}
+                                        {% if data['filas']|length == 0 %}
+                                        <tr><td colspan="4" class="empty-row">Sin datos</td></tr>
+                                        {% endif %}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </article>
+                        {% endfor %}
+                    </div>
+                </div>
+
+                <div class="fragment-result-block">
+                    <h3 class="fragment-result-title">Vertical - pedidos, eventos y join</h3>
+                    <div class="fragment-result-grid fragment-result-grid--vertical">
+                        <article class="fragment-result-card">
+                            <div class="fragment-result-card__head">
+                                <strong>Pedidos M1</strong>
+                                <span>{{ fragmentos_resultado['verticales']['pedidos_m1']['total'] }} registros</span>
+                            </div>
+                            <div class="table-wrap table-wrap--compact">
+                                <table>
+                                    <thead>
+                                        <tr>
+                                            <th>Código</th>
+                                            <th>Cliente</th>
+                                            <th>Estado</th>
+                                            <th>Sede</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {% for fila in fragmentos_resultado['verticales']['pedidos_m1']['filas'][:8] %}
+                                        <tr>
+                                            <td><code>{{ fila['codigo_seguimiento'] }}</code></td>
+                                            <td>{{ fila['nombre'] }}</td>
+                                            <td>{{ fila['estado'] }}</td>
+                                            <td>{{ fila['sede_depto'] }}</td>
+                                        </tr>
+                                        {% endfor %}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </article>
+
+                        <article class="fragment-result-card">
+                            <div class="fragment-result-card__head">
+                                <strong>Eventos M2</strong>
+                                <span>{{ fragmentos_resultado['verticales']['eventos_m2']['total'] }} registros</span>
+                            </div>
+                            <div class="table-wrap table-wrap--compact">
+                                <table>
+                                    <thead>
+                                        <tr>
+                                            <th>Código</th>
+                                            <th>Ubicación</th>
+                                            <th>Descripción</th>
+                                            <th>Sede</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {% for fila in fragmentos_resultado['verticales']['eventos_m2']['filas'][:8] %}
+                                        <tr>
+                                            <td><code>{{ fila['codigo_seguimiento'] }}</code></td>
+                                            <td>{{ fila['ubicacion'] }}</td>
+                                            <td>{{ fila['descripcion'] }}</td>
+                                            <td>{{ fila['sede'] }}</td>
+                                        </tr>
+                                        {% endfor %}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </article>
+
+                        <article class="fragment-result-card fragment-result-card--wide">
+                            <div class="fragment-result-card__head">
+                                <strong>Join M1 + M2</strong>
+                                <span>{{ fragmentos_resultado['verticales']['join_m1_m2']['total'] }} registros</span>
+                            </div>
+                            <div class="table-wrap table-wrap--compact">
+                                <table>
+                                    <thead>
+                                        <tr>
+                                            <th>Código</th>
+                                            <th>Cliente</th>
+                                            <th>Origen</th>
+                                            <th>Destino</th>
+                                            <th>Estado</th>
+                                            <th>Ubicación</th>
+                                            <th>Evento</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {% for fila in fragmentos_resultado['verticales']['join_m1_m2']['filas'][:8] %}
+                                        <tr>
+                                            <td><code>{{ fila['codigo_seguimiento'] }}</code></td>
+                                            <td>{{ fila['cliente'] }}</td>
+                                            <td>{{ fila['origen'] }}</td>
+                                            <td>{{ fila['destino'] }}</td>
+                                            <td>{{ fila['estado'] }}</td>
+                                            <td>{{ fila['ubicacion'] }}</td>
+                                            <td>{{ fila['descripcion'] }}</td>
+                                        </tr>
+                                        {% endfor %}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </article>
+                    </div>
+                </div>
+
+                <div class="fragment-result-block">
+                    <h3 class="fragment-result-title">Híbrida - réplica de pedidos activos en M3</h3>
+                    <div class="table-wrap table-wrap--compact">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Código</th>
+                                    <th>Origen</th>
+                                    <th>Destino</th>
+                                    <th>Estado</th>
+                                    <th>Fecha</th>
+                                    <th>Sede</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for fila in fragmentos_resultado['hibrida']['filas'][:10] %}
+                                <tr>
+                                    <td><code>{{ fila['codigo_seguimiento'] }}</code></td>
+                                    <td>{{ fila['origen'] }}</td>
+                                    <td>{{ fila['destino'] }}</td>
+                                    <td>{{ fila['estado'] }}</td>
+                                    <td class="col-date">{{ fila['fecha_registro'] }}</td>
+                                    <td>{{ fila['sede_depto'] }}</td>
+                                </tr>
+                                {% endfor %}
+                                {% if fragmentos_resultado['hibrida']['filas']|length == 0 %}
+                                <tr><td colspan="6" class="empty-row">Sin datos replicados en M3</td></tr>
+                                {% endif %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
+            {% if error %}
+            <div class="alert alert--danger">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+                <div>
+                    <strong>Error de conexión</strong>
+                    <p>{{ error }}</p>
+                </div>
+            </div>
+            {% endif %}
+
+        </div>
+    </div>
+
+    <!-- ── TABLA PEDIDOS SQL SERVER ──────────────────────── -->
+    <section class="card table-section">
+        <div class="table-header">
+            <div>
+                <h2 class="card-title">Pedidos — SQL Server</h2>
+                <p class="card-subtitle">Registros activos de la base principal</p>
+            </div>
+            <span class="record-count">{{ pedidos|length }} registros</span>
+        </div>
+
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        <th>#</th>
+                        <th>Código</th>
+                        <th>Cliente</th>
+                        <th>CI</th>
+                        <th>Origen</th>
+                        <th>Destino</th>
+                        <th>Estado</th>
+                        <th>Fecha</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for p in pedidos %}
+                    <tr>
+                        <td class="col-id">{{ p.id_pedido }}</td>
+                        <td class="col-code">
+                            <code>{{ p.codigo_seguimiento }}</code>
+                        </td>
+                        <td>{{ p.nombre }}</td>
+                        <td class="col-mono">{{ p.ci }}</td>
+                        <td>{{ p.origen }}</td>
+                        <td>{{ p.destino }}</td>
+                        <td>
+                            <span class="status-pill status-pill--{{ p.estado | lower | replace(' ', '-') }}">{{ p.estado }}</span>
+                        </td>
+                        <td class="col-date">{{ p.fecha_registro }}</td>
+                        <td class="col-actions">
+                            <button
+                                class="icon-btn"
+                                data-edit-btn
+                                data-id="{{ p.id_pedido }}"
+                                data-codigo="{{ p.codigo_seguimiento }}"
+                                data-origen="{{ p.origen }}"
+                                data-destino="{{ p.destino }}"
+                                data-estado="{{ p.estado }}"
+                                title="Editar">
+                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+                            </button>
+                            <form action="/pedidos/delete/{{ p.id_pedido }}" method="post" style="display:inline">
+                                <button type="submit" class="icon-btn icon-btn--danger" title="Eliminar">
+                                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
+                                </button>
+                            </form>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                    {% if pedidos|length == 0 %}
+                    <tr><td colspan="9" class="empty-row">No hay pedidos registrados.</td></tr>
+                    {% endif %}
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    <!-- ── HISTORIAL INTEGRADO ───────────────────────────── -->
+    <section class="card table-section">
+        <div class="table-header">
+            <div>
+                <h2 class="card-title">Historial completo del paquete</h2>
+                <p class="card-subtitle">SQL Server consulta eventos en PostgreSQL vía Linked Server</p>
+            </div>
+            <span class="record-count">{{ historial|length }} eventos</span>
+        </div>
+
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Código</th>
+                        <th>Cliente</th>
+                        <th>Origen</th>
+                        <th>Destino</th>
+                        <th>Estado</th>
+                        <th>Ubicación</th>
+                        <th>Evento</th>
+                        <th>Fecha evento</th>
+                        <th>Sede</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for h in historial %}
+                    <tr>
+                        <td class="col-code"><code>{{ h.codigo_seguimiento }}</code></td>
+                        <td>{{ h.cliente }}</td>
+                        <td>{{ h.origen }}</td>
+                        <td>{{ h.destino }}</td>
+                        <td>
+                            <span class="status-pill status-pill--{{ h.estado | lower | replace(' ', '-') }}">{{ h.estado }}</span>
+                        </td>
+                        <td>{{ h.ubicacion }}</td>
+                        <td>{{ h.descripcion }}</td>
+                        <td class="col-date">{{ h.fecha_evento }}</td>
+                        <td>{{ h.sede }}</td>
+                    </tr>
+                    {% endfor %}
+                    {% if historial|length == 0 and not error %}
+                    <tr><td colspan="9" class="empty-row">No existen eventos integrados para mostrar.</td></tr>
+                    {% endif %}
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+</main>
+
+<!-- ── MODAL DE EDICIÓN ──────────────────────────────────── -->
+<div id="editModal" class="modal" aria-hidden="true" role="dialog" aria-labelledby="modal-heading">
+    <div class="modal-backdrop" id="modalBackdrop"></div>
+    <div class="modal-dialog">
+        <div class="modal-header">
+            <h3 id="modal-heading">Editar Pedido</h3>
+            <button id="modalClose" class="modal-close" aria-label="Cerrar">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+        </div>
+        <form id="editForm" method="post" class="modal-body">
+            <input type="hidden" id="edit_id" name="id_pedido">
+            <div class="form-field">
+                <label for="edit_origen">Origen</label>
+                <input id="edit_origen" name="origen" placeholder="Ciudad de origen">
+            </div>
+            <div class="form-field">
+                <label for="edit_destino">Destino</label>
+                <input id="edit_destino" name="destino" placeholder="Ciudad de destino">
+            </div>
+            <div class="form-field">
+                <label for="edit_estado">Estado</label>
+                <input id="edit_estado" name="estado" placeholder="En tránsito">
+            </div>
+            <div class="modal-footer">
+                <button type="button" id="modalCancelBtn" class="btn btn--ghost">Cancelar</button>
+                <button type="submit" class="btn btn--primary">Guardar cambios</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>
